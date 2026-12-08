@@ -4,6 +4,10 @@ An AI-powered booking assistant built with **n8n**. Patients chat to book, resch
 
 Capstone project of the **DEPI AI & Automation (n8n)** track.
 
+## Demo video
+
+[Watch the 3-minute demo](https://drive.google.com/file/d/1d8evJNzr6gUpta8OBJjTXZM7VIZpKzWj/view?usp=drivesdk)
+
 ## The problem
 
 Clinics in Egypt manage bookings by phone and WhatsApp, and no-shows are common. A booking assistant with reminders and confirmations reduces missed appointments and frees staff from repetitive calls.
