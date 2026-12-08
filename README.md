@@ -75,7 +75,7 @@ Optional `Waitlist` tab: `Name | Phone | Email | Wanted start | Status`
 
 ## Setup
 
-1. Install and run [n8n](https://docs.n8n.io/) (self-hosted).
+1. Install and run [n8n] (self-hosted).
 2. Create the Google Sheet with the columns above and share it only with clinic staff.
 3. In n8n, import the files from `workflows/` (Workflow menu, **Import from file**).
 4. Create credentials for Google Gemini, Google Calendar, Google Sheets and Gmail, then select them on each node.
