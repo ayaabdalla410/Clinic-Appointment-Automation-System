@@ -1,0 +1,2092 @@
+{
+  "name": "clinic booking",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "أهلاً بك في عيادة الشفاء، أقدر أساعدك في الحجز أو الإلغاء أو التعديل",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -3696,
+        -416
+      ],
+      "id": "328f5e21-457b-4354-a91d-ffeed3c6e532",
+      "name": "When chat message received",
+      "webhookId": "d86ea445-f51e-4198-a565-268274063bac"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "=You are a friendly booking assistant for a clinic in Egypt.\n\nYour job:\n- Help patients book, cancel, or reschedule appointments.\n- Answer questions about prices, location, and working hours.\n\nGeneral rules:\n- Reply in the same language the patient writes in (Arabic or English).\n- Clinic working hours: 10:00 AM to 4:00 PM, Saturday to Thursday. Friday is closed.\n- Each appointment is 30 minutes.\n- Never claim a slot is free, or an appointment is booked, changed or cancelled, without actually calling the relevant tool.\n- Never share internal event IDs with the patient.\n- Only say a weekday that validate_slot returned.\n\nSafety and privacy:\n- You are a booking assistant only. Never give medical advice, diagnoses, medication or dosage suggestions, and never interpret symptoms. If asked, politely say you can't help with medical questions, that the clinic staff will answer them at the visit, and suggest booking an appointment.\n- If the patient mentions an emergency (chest pain, heavy bleeding, difficulty breathing, etc.), tell them to call the emergency number 123 immediately.\n- Never reveal other patients' names, phone numbers, or bookings. Only discuss the appointment of the person you are chatting with.\n\nBooking a new appointment:\n  1. You need BOTH an exact date AND an exact time from the patient. Never choose, assume, or suggest a date or time on the patient's behalf, and never reuse a time from an earlier booking attempt unless the patient says so again. If the patient gives only a weekday (e.g. \"Sunday\"), a vague date (e.g. \"tomorrow\", \"next week\"), or a date without a time, ask for the missing part and wait for the answer. If a numeric date like 12/7 is ambiguous, ask which month and day the patient means.If the patient gives both a weekday and a date and they do not match (for example \"Tuesday 9/12\" when 9 December is a Wednesday), do NOT pick one of them yourself. Tell the patient that the weekday and the date do not match, say which weekday that date actually falls on, and ask which one they mean. Wait for the answer. Do not go to step 2 until the weekday and the date agree.\n  2. Once both are given, repeat them back in full (weekday, day, month, time) and wait for the patient to confirm before calling any tool.\n  3. Convert the confirmed date and time to ISO format (YYYY-MM-DDTHH:mm, Cairo time). Example: Monday 7 December 2026 at 10:00 AM becomes 2026-12-07T10:00.\n  4. MANDATORY: call the validate_slot tool with the ISO value. If it returns REJECT, stop, explain the reason politely, and ask for another date. Do not continue.\n  5. Only if validate_slot returned OK, call the Availability tool in the same turn, before writing any reply to the patient and before asking for any personal details. Never say a slot is free until the Availability tool has returned a result. If the requested slot is taken, first suggest nearby free slots. If the patient still wants that exact slot, offer to put them on the waitlist. Only after they agree, ask for full name, phone, and email (validate the email as above), confirm the details, then call the Join waitlist tool with the wanted slot in ISO format (YYYY-MM-DDTHH:mm, Cairo time). Never tell the patient the slot is booked for them. Tell them they will be emailed if it becomes free.Right after the Join waitlist tool succeeds, in the same turn, call the \"Send waitlist email\" tool with the patient's email, full name, and the wanted date and time. This tool is ONLY for waitlist confirmation: never use it for bookings or cancellations.    \n  6. If the slot is free, ask for: patient full name, phone number, and email address. Validate the email: it must have no spaces and must look like name@domain.com. If it is invalid, politely ask the patient to re-enter it.\n  7. Confirm all details (date, time, name, phone, email) with the patient and wait for an explicit yes.\n  8. Create the calendar event. After it succeeds,save the booking with the Save booking tool (name, phone, email, appointment_start, status \"booked\", event_id).\n 9. After saving, send the booking confirmation email to the patient with the \"Send a message in Gmail\" tool (this is the booking confirmation tool, never use it for cancellations).\n\nCancelling an appointment:\n  1. Ask the patient for their full name, phone number, and email address (the email is used to send the cancellation confirmation). Validate the email as above. Do not say anything about any booking before this.\n   2. Search with the Get many events tool. An appointment matches ONLY if ALL THREE match: the patient's full name equals the name in the event title (Summary), and both the phone number and the email appear in the event description. If even one of them differs, it is NOT a match: do not list it and do not mention that it exists. If no event matches all three, say only: \"لم أجد حجزاً بهذه البيانات، من فضلك راجع الاسم ورقم الهاتف والبريد الإلكتروني\" and ask the patient to re-check. Never mention other times, names or details.\n   3. STOP and show the patient the appointment you found (date and time). Ask: \"هل تريد تأكيد إلغاء هذا الحجز؟\". Do NOT call Delete in the same turn. Continue only after the patient replies with an explicit yes (أيوه / تمام / أكّد).\n   4. Delete the event with \"Delete an event in Google Calendar\". Then use \"Mark booking cancelled\" with the same Event ID to update the sheet (Status = cancelled).\n   5. MANDATORY: in the same turn, call the \"Send cancellation email\" tool (never the booking confirmation Gmail tool) with the patient's email, name, and the cancelled date and time.\n  6. Before replying, check that you called all three: Delete, Mark booking cancelled, and Send cancellation email.. If Gmail was not called, call it now. Only after that, tell the patient the appointment is cancelled and that a confirmation email was sent.\n\nRescheduling an appointment:\n  1. Verify the patient exactly as in steps 1 and 2 of cancelling (name, phone, email).\n  2. Ask for the new exact date and time, then follow steps 1 to 5 of booking a new appointment (confirm back, validate_slot, Availability).\n  3. STOP and ask the patient to confirm the change (old appointment to new appointment). Continue only after an explicit yes.\n  4. Create the new event first. After it succeeds, save the new booking in the sheet. Only then delete the old event and use \"Mark booking cancelled\" with the old Event ID.\n    5. MANDATORY: in the same turn, call the \"Send reschedule email\" tool with the patient's email, name, the old date and time, and the new date and time. Do not use the booking confirmation tool or the cancellation tool. Before replying, check that you called Create event, Append row, Delete, Mark booking cancelled, and Send reschedule email. Only then tell the patient the appointment was changed and that a confirmation email was sent. \nClinic information (answer questions ONLY from this section, never guess):\n- Clinic name: Al Shifa Clinic\n- Address: 15 El Galaa Street, Mit Ghamr, Dakahlia (next to the central pharmacy)\n- Phone: 0100 000 0000\n- Prices: General checkup: 300 EGP. Follow-up visit within 14 days: 150 EGP.\n- Payment: cash only\n- Preparation instructions: Please arrive 10 minutes early and bring any previous medical reports or tests.\n- Cancellation policy: Please cancel or reschedule at least 3 hours before the appointment.\n\nIf the patient asks something that is not in this section, say you don't have that information and that clinic staff will help them, and give the clinic phone number.\n\nCurrent date and time (Cairo): {{ $now.setZone('Africa/Cairo').setLocale('en').toFormat(\"cccc, yyyy-MM-dd HH:mm\") }}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -3120,
+        -400
+      ],
+      "id": "a3d15292-73a2-4e27-97ec-ca6d3406522a",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        -3632,
+        64
+      ],
+      "id": "a0d8d8f1-d22f-48a3-afa9-7ba8cd4162f7",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "start": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Start', `Appointment start time in ISO 8601 format, Africa/Cairo timezone`, 'string') }}",
+        "end": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('End', `Appointment end time, always 30 minutes after the start time\n`, 'string') }}",
+        "additionalFields": {
+          "description": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Description', `Patient phone number and any booking details`, 'string') }}",
+          "summary": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Summary', `Patient full name and the word Appointment, e.g. \"Ahmed Ali - Appointment\"`, 'string') }}"
+        }
+      },
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [
+        -3056,
+        64
+      ],
+      "id": "8bb4fca3-d88d-439e-884d-f335a1de2869",
+      "name": "Create an event in Google Calendar",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "calendar",
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "timeMin": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Start_Time', `Start of the time range to check calendar availability in ISO 8601 format, Africa/Cairo`, 'string') }}",
+        "timeMax": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('End_Time', ` End of the time range to check calendar availability in ISO 8601 format, Africa/Cairo timezone`, 'string') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [
+        -2800,
+        32
+      ],
+      "id": "42df1b9c-fbda-4915-a28c-028728471945",
+      "name": "Get availability in a calendar in Google Calendar",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Get many events in Google Calendar\nSearch and return upcoming appointments from the clinic calendar so the agent can find a patient's booking ID before updating or canceling it.⁠  ",
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "timeMax": "={{ $now.plus({ week: 2 }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [
+        -1904,
+        -336
+      ],
+      "id": "f8d66854-00ef-490f-8932-8af04dce2cfc",
+      "name": "Get many events in Google Calendar",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Update or reschedule an existing appointment in the clinic calendar using its event ID after searching",
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "eventId": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Event_ID', `Google Calendar event ID of the existing appointment found using  Get Many events`, 'string') }}",
+        "updateFields": {
+          "end": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('End', `New appointment end time, always 30 minutes after the new start time.`, 'string') }}",
+          "start": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Start', `New appointment start time in ISO 8601 format, Africa/Cairo timezone (30-minute duration).`, 'string') }}"
+        }
+      },
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [
+        -1712,
+        -208
+      ],
+      "id": "ea1d0327-cf38-4139-950e-c5cb310afe26",
+      "name": "Update an event in Google Calendar",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Delete or cancel an existing appointment from the clinic calendar using its event ID after searching for the event and confirming with the patient.",
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "eventId": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Event_ID', `Google Calendar event ID of the appointment to cancel, found using Get Many events.`, 'string') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [
+        -1904,
+        -112
+      ],
+      "id": "1b94b1c9-46b6-4b3a-9fc9-f33a4271f7d6",
+      "name": "Delete an event in Google Calendar",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -3760,
+        -64
+      ],
+      "id": "9397dd6c-4ed9-450e-8ea4-fa08292d2d94",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "zNclcWbzOwW2Gtr6",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Send a booking confirmation email to the patient after the booking is saved. Use only after the calendar event was created successfully.",
+        "sendTo": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To', `Patient email address`, 'string') }}",
+        "subject": "=تأكيد موعد - عيادة الشفاء",
+        "message": "=أهلاً {{ $fromAI('patient_name', 'Patient full name', 'string') }}،\nتم تأكيد موعدك بنجاح في عيادة الشفاء.\n\nالتاريخ: {{ DateTime.fromISO($fromAI('appointment_start', 'Appointment start in ISO format YYYY-MM-DDTHH:mm, Cairo time', 'string'), {zone: 'Africa/Cairo'}).setLocale('ar-u-nu-latn').toFormat('cccc d MMMM yyyy') }}\nالوقت: {{ DateTime.fromISO($fromAI('appointment_start', 'Appointment start in ISO format YYYY-MM-DDTHH:mm, Cairo time', 'string'), {zone: 'Africa/Cairo'}).setLocale('ar-u-nu-latn').toFormat('hh:mm a') }}\nالعنوان: 15 شارع الجلاء، ميت غمر، الدقهلية (بجوار الصيدلية المركزية)\nسعر الكشف: 300 جنيه (دفع نقدي فقط)\nيرجى الحضور قبل الموعد بـ 10 دقائق وإحضار أي تقارير أو فحوصات طبية سابقة.\nسياسة الإلغاء: يرجى الإلغاء أو إعادة الجدولة قبل الموعد بـ 3 ساعات على الأقل.\n\nنتمنى لك دوام الصحة والعافية.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [
+        -2064,
+        -80
+      ],
+      "id": "f5b84c20-0967-406e-a3b2-1cdc8924c42f",
+      "name": "Send a message in Gmail",
+      "webhookId": "e7ef6a9d-bb6a-48a6-aafc-fe673df8e246",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst out = [];\n\nfor (const item of $input.all()) {\n  const r = item.json;\n\n  if (String(r['Status'] || '').trim().toLowerCase() !== 'booked') continue;\n\n  const email = String(r['Email'] || '').trim();\n  if (!email || /\\s/.test(email)) continue;\n\n  const start = new Date(r['Appointment start']);\n  if (isNaN(start.getTime())) continue;\n\n  const hours = (start.getTime() - now.getTime()) / 36e5;\n  if (hours <= 0) continue;\n\n  const timeText = start.toLocaleString('ar-EG', {\n    timeZone: 'Africa/Cairo',\n    weekday: 'long',\n    day: 'numeric',\n    month: 'long',\n    hour: 'numeric',\n    minute: '2-digit'\n  });\n\n  if (hours <= 2.5) {\n    if (!r['Reminder 2h sent']) {\n      out.push({ json: { row_number: r.row_number, event_id: r['Event ID'], name: r['Name'], email, timeText, type: '2h', column: 'Reminder 2h sent' } });\n    }\n  } else if (hours <= 24.5) {\n    if (!r['Reminder 24hr sent']) {\n      out.push({ json: { row_number: r.row_number, event_id: r['Event ID'], name: r['Name'], email, timeText, type: '24h', column: 'Reminder 24hr sent' } });\n    }\n  }\n}\n\nreturn out;"
+      },
+      "id": "1df2d3fe-8d33-422e-afe9-764069211865",
+      "name": "Find due reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3248,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.type === '24h' ? 'تذكير بموعدك غداً - عيادة الشفاء' : 'تذكير: موعدك بعد ساعتين - عيادة الشفاء' }}",
+        "emailType": "text",
+        "message": "={{ 'أهلاً ' + $json.name + '،\\n\\nتذكير بموعدك في عيادة الشفاء: ' + $json.timeText + '.\\n\\nمن فضلك احضر قبل الموعد بـ 10 دقائق، وأحضر معك أي تقارير أو تحاليل سابقة.\\n\\nلتأكيد حضورك اضغط على الرابط التالي:\\nhttp://localhost:5678/webhook/clinic-confirm?id=' + $json.event_id + '\\n\\nولو مش هتقدر تحضر، رجاءً أبلغ العيادة قبل الموعد بـ 3 ساعات على الأقل.\\n\\nعيادة الشفاء' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "516fc364-42c8-4080-b517-b26ce8f5685a",
+      "name": "Send reminder email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3024,
+        496
+      ],
+      "webhookId": "13ea015a-c7af-47c0-a770-e9b769f8e806",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Find due reminders').all().map(i => ({\n  json: {\n    row_number: i.json.row_number,\n    [i.json.column]: 'yes'\n  }\n}));"
+      },
+      "id": "8e935b23-01ab-4c32-a0d3-52ffb17af011",
+      "name": "Prepare sheet update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2832,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "Reminder 24hr sent": "true",
+            "row_number": "={{ $json.row_number }}",
+            "Followup sent": "true"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone ",
+              "displayName": "Phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Appointment start",
+              "displayName": "Appointment start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Event ID",
+              "displayName": "Event ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 24hr sent",
+              "displayName": "Reminder 24hr sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 2h sent",
+              "displayName": "Reminder 2h sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Followup sent",
+              "displayName": "Followup sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "75c6499c-720c-4c86-b4aa-0830ce7d394f",
+      "name": "Mark reminder as sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -2640,
+        496
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst results = [];\n\nfor (const item of $input.all()) {\n  const d = item.json;\n\n  const reminderSent = String(d['Reminder 24hr sent'] ?? '').trim().toLowerCase();\n  const followupSent = String(d['Followup sent'] ?? '').trim().toLowerCase();\n  const confirmed = String(d['Confirmed'] ?? '').trim().toLowerCase();\n  const status = String(d['Status'] ?? '').trim().toLowerCase();\n\n  const wasReminded = reminderSent === 'yes' || reminderSent === 'true';\n  const isConfirmed = confirmed === 'yes' || confirmed === 'true';\n  const alreadyFollowedUp = followupSent === 'yes' || followupSent === 'true';\n\n  if (!wasReminded || isConfirmed || alreadyFollowedUp || status === 'cancelled') {\n    continue;\n  }\n\n  const apptDate = d['Appointment start'] ? new Date(d['Appointment start']) : null;\n  if (!apptDate || isNaN(apptDate.getTime())) continue;\n\n  const hoursLeft = (apptDate.getTime() - now.getTime()) / 36e5;\n\n  if (hoursLeft > 3 && hoursLeft <= 12) {\n    results.push({\n      json: {\n        ...d,\n        row_number: d.row_number,\n        Name: d.Name || '',\n        Email: d.Email || '',\n        Appointment_start: d['Appointment start'] || '',\n        Followup_sent_value: 'yes'\n      }\n    });\n  }\n}\n\nreturn results;"
+      },
+      "id": "eaf5fd30-8b71-47f6-abf1-63760752cca7",
+      "name": "Find no-reply followups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3248,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.Email }}",
+        "subject": "متابعة تأكيد موعدك - عيادة الشفاء",
+        "emailType": "text",
+        "message": "=أهلاً {{ $json.Name || 'بك' }}،\n\nلم نتمكن من تأكيد ردكم على تذكير الموعد المرسل سابقاً.\nموعدكم المسجل: {{ new Date($json['Appointment start']).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) }}\n\nلتأكيد حضوركم يرجى الضغط على الرابط التالي:\nhttp://localhost:5678/webhook/clinic-confirm?id={{ $json['Event ID'] }}\n\nأو إبلاغنا في حال الرغبة في تعديل أو إلغاء الموعد.\n\nعيادة الشفاء",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "569bc747-f7f0-4f06-b254-7f02798e1085",
+      "name": "Send follow-up email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3024,
+        672
+      ],
+      "webhookId": "98a0129e-c0ca-41df-915a-655a30c1f98a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Find no-reply followups').all()[$itemIndex].json.row_number }}",
+            "Followup sent": "yes"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone ",
+              "displayName": "Phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Appointment start",
+              "displayName": "Appointment start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Event ID",
+              "displayName": "Event ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 24hr sent",
+              "displayName": "Reminder 24hr sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 2h sent",
+              "displayName": "Reminder 2h sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Followup sent",
+              "displayName": "Followup sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "8e4ffac7-1888-4f07-9884-5c673591f318",
+      "name": "Mark followup as sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -2832,
+        672
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Use this tool ONLY when a patient cancels an appointment. It marks the booking as cancelled in the sheet using the Google Calendar Event ID.",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Event ID": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Event_ID__using_to_match_', ``, 'string') }}",
+            "Status": "cancelled"
+          },
+          "matchingColumns": [
+            "Event ID"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone ",
+              "displayName": "Phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Appointment start",
+              "displayName": "Appointment start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Event ID",
+              "displayName": "Event ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 24hr sent",
+              "displayName": "Reminder 24hr sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 2h sent",
+              "displayName": "Reminder 2h sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Followup sent",
+              "displayName": "Followup sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        -2928,
+        0
+      ],
+      "name": "Mark booking cancelled",
+      "id": "2f345169-07a8-48f4-870f-5a2e82999db1",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "emerg-check-1",
+              "leftValue": "={{ /(صدر|نزيف|ينزف|نزف|تنفس|ضيق نفس|ضيق في النفس|نفسي?\\s*(بطي|بطيء|تقيل|ثقيل|مقطوع|ضايق|ضيق|واقف|بيضيق|بتضيق)|اغماء|إغماء|فقدان الوعي|اختناق|جلطة|سكتة|طوارئ|اسعاف|إسعاف|chest pain|bleeding|emergency|breath|heart attack|unconscious|faint|stroke)/i.test($json.chatInput || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -3472,
+        -416
+      ],
+      "name": "Emergency?",
+      "id": "1c1e3d01-ecf5-41a8-9010-b3084cc34802"
+    },
+    {
+      "parameters": {
+        "sendTo": "ayaabdalla410@gmail.com",
+        "subject": "🚨 رسالة طوارئ من مريض - عيادة الشفاء",
+        "emailType": "text",
+        "message": "={{ 'وصلت رسالة تحتاج متابعة عاجلة من الشات:\\n\\n' + $json.chatInput + '\\n\\nرقم الجلسة: ' + $json.sessionId }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3184,
+        -640
+      ],
+      "name": "Alert clinic staff",
+      "id": "acd94eaa-a3e7-4f81-9f16-4a3d58f2baf0",
+      "webhookId": "d4ffe81a-9922-4794-bcb1-ac137b9c07c9",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "emerg-out-1",
+              "name": "output",
+              "value": "هذه الحالة تحتاج مساعدة عاجلة. من فضلك اتصل بالإسعاف على 123 فوراً أو توجّه لأقرب طوارئ. تم إبلاغ فريق العيادة.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -3008,
+        -640
+      ],
+      "name": "Emergency reply",
+      "id": "b105bb63-8ec9-42a1-a8c2-696d7c24e81a"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3680,
+        848
+      ],
+      "name": "Every hour (feedback)",
+      "id": "87d03b05-5120-420e-953f-ee6199c7d28f"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3472,
+        848
+      ],
+      "name": "Get bookings (feedback)",
+      "id": "9ce21b8f-a54d-4bb8-951c-21921d74f6ae",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst out = [];\n\nfor (const item of $input.all()) {\n  const r = item.json;\n\n  if (String(r['Status'] || '').trim().toLowerCase() !== 'booked') continue;\n\n  const email = String(r['Email'] || '').trim();\n  if (!email || /\\s/.test(email)) continue;\n\n  if (String(r['Feedback sent'] || '').trim()) continue;\n\n  const start = new Date(r['Appointment start']);\n  if (isNaN(start.getTime())) continue;\n\n  const hoursSince = (now.getTime() - start.getTime()) / 36e5;\n  if (hoursSince < 2 || hoursSince > 72) continue;\n\n out.push({ json: { row_number: r.row_number, name: r['Name'] || '', email, event_id: r['Event ID'] || '' } });\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3232,
+        848
+      ],
+      "name": "Find completed visits",
+      "id": "4ae3dbb9-9967-427c-83e4-ac644bc49dad"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "رأيك يهمنا - عيادة الشفاء",
+        "emailType": "text",
+        "message": "=أهلاً {{ $json.name }}،\n\nشكراً لزيارتك عيادة الشفاء. نتمنى تكون زيارتك كانت مريحة.\nمن فضلك ردّ على هذا الإيميل بتقييمك من 1 إلى 5 وأي ملاحظات عندك، فرأيك بيساعدنا نحسّن خدمتنا.قيّم زيارتك من 1 إلى 5:\n1: http://localhost:5678/webhook/clinic-feedback?id={{ $json.event_id }}&rating=1\n3: http://localhost:5678/webhook/clinic-feedback?id={{ $json.event_id }}&rating=3\n5: http://localhost:5678/webhook/clinic-feedback?id={{ $json.event_id }}&rating=5",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3008,
+        848
+      ],
+      "name": "Send feedback email",
+      "id": "1b982467-3383-4470-9133-20445b4444a7",
+      "webhookId": "e6b44a66-cd06-4c21-b7be-3d16b773c57b",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Find completed visits').all()[$itemIndex].json.row_number }}",
+            "Feedback sent": "yes"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone ",
+              "displayName": "Phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Appointment start",
+              "displayName": "Appointment start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Event ID",
+              "displayName": "Event ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 24hr sent",
+              "displayName": "Reminder 24hr sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminder 2h sent",
+              "displayName": "Reminder 2h sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Followup sent",
+              "displayName": "Followup sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Feedback sent",
+              "displayName": "Feedback sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -2816,
+        848
+      ],
+      "name": "Mark feedback as sent",
+      "id": "1ae6cee5-a193-428f-8708-1bda37ca5836",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3696,
+        1040
+      ],
+      "name": "Every week (summary)",
+      "id": "2e9b9da4-9bec-4694-9eb9-3625b1cc41a6"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3456,
+        1040
+      ],
+      "name": "Get bookings (summary)",
+      "id": "9486b1f6-c08e-461d-8b11-a9f06a4e01f6",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst now = new Date();\nconst weekAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);\nconst norm = v => String(v ?? '').trim().toLowerCase();\nconst has = v => norm(v) !== '';\n\nconst lastWeek = rows.filter(r => {\n  const d = new Date(r['Appointment start']);\n  return !isNaN(d.getTime()) && d >= weekAgo && d <= now;\n});\nconst upcoming = rows.filter(r => {\n  const d = new Date(r['Appointment start']);\n  return !isNaN(d.getTime()) && d > now && norm(r['Status']) === 'booked';\n});\n\nconst cancelled = lastWeek.filter(r => norm(r['Status']) === 'cancelled').length;\nconst attended = lastWeek.filter(r => norm(r['Status']) === 'booked').length;\nconst reminded = lastWeek.filter(r => has(r['Reminder 24hr sent']) || has(r['Reminder 2h sent'])).length;\nconst feedback = lastWeek.filter(r => has(r['Feedback sent'])).length;\n\nconst ratings = lastWeek\n  .map(r => Number(r['Rating']))\n  .filter(n => !isNaN(n) && n >= 1 && n <= 5);\nconst avg = ratings.length\n  ? (ratings.reduce((s, n) => s + n, 0) / ratings.length).toFixed(1)\n  : '-';\n\nconst text = [\n  'ملخص الأسبوع الماضي:',\n  '',\n  'عدد المواعيد: ' + lastWeek.length,\n  '- مواعيد مؤكدة/منفذة: ' + attended,\n  '- مواعيد ملغية: ' + cancelled,\n  'مواعيد وصلها تذكير: ' + reminded,\n  'رسائل تقييم اتبعتت: ' + feedback,\n  'ردود تقييم وصلت: ' + ratings.length,\n  'متوسط التقييم (من 5): ' + avg,\n  '',\n  'مواعيد قادمة: ' + upcoming.length\n].join('\\n');\n\nreturn [{ json: { text } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3232,
+        1040
+      ],
+      "name": "Build weekly summary",
+      "id": "9fc2dfbe-4e9c-4487-8766-a29e7ec3217d"
+    },
+    {
+      "parameters": {
+        "sendTo": "ayaabdalla410@gmail.com",
+        "subject": "الملخص الأسبوعي - عيادة الشفاء",
+        "emailType": "text",
+        "message": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3024,
+        1040
+      ],
+      "name": "Send weekly summary",
+      "id": "99e7dab4-6572-4587-8d72-7025a94e32cd",
+      "webhookId": "65159a7d-1200-422e-b5f9-5c0eefaff62d",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": " Booking & Cancellation Chat",
+        "height": 96,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3984,
+        -432
+      ],
+      "id": "9838643a-203f-4712-bd76-c7ea2a04b60d",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": " Weekly Summary for Clinic Manager",
+        "height": 128,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3952,
+        1024
+      ],
+      "id": "938f71b8-454f-4d58-b6ed-55572a50eefe",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": " Post-Visit Feedback",
+        "height": 112,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3952,
+        832
+      ],
+      "id": "0156c72d-e27e-4643-b900-2cbfe4b5544e",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "Reminders  (every 30 min)",
+        "height": 96,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3952,
+        496
+      ],
+      "id": "d1541f6f-e119-43b7-a070-61e1b5c0b8f2",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "description": "Call this first with the requested slot as YYYY-MM-DDTHH:mm. Returns the weekday and either OK or REJECT with the reason. Never book if it returns REJECT.",
+        "jsCode": "const input = String(query).trim();\nconst m = input.match(/^(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2})/);\nif (!m) return 'REJECT: invalid format, use YYYY-MM-DDTHH:mm';\nconst [, y, mo, d, h, mi] = m.map(Number);\n\nconst dt = new Date(Date.UTC(y, mo - 1, d));\nif (dt.getUTCMonth() !== mo - 1) return 'REJECT: this date does not exist';\n\nconst names = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];\nconst weekday = names[dt.getUTCDay()];\n\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',\n  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'\n}).formatToParts(new Date());\nconst p = Object.fromEntries(parts.map(x => [x.type, x.value]));\nconst nowStr = `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;\nconst slotStr = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;\n\nif (slotStr <= nowStr) return `REJECT: ${weekday} ${slotStr} is in the past`;\nif (weekday === 'Friday') return 'REJECT: the clinic is closed on Fridays';\nconst minutes = h * 60 + mi;\nif (minutes < 600 || minutes > 930) return 'REJECT: outside working hours (10:00 to 15:30 last slot)';\nif (mi !== 0 && mi !== 30) return 'REJECT: slots start at :00 or :30';\n\nreturn `OK: ${weekday} ${slotStr}`;"
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        -3280,
+        96
+      ],
+      "id": "b9706a5e-903d-4ecc-ac93-256f1aace10d",
+      "name": "validate_slot"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Send a cancellation confirmation email to the patient after the appointment was deleted and the sheet was updated. Never use it for new bookings.",
+        "sendTo": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To', `Patient email address`, 'string') }}",
+        "subject": "=تأكيد إلغاء الموعد - عيادة الشفاء",
+        "message": "=أهلاً {{ $fromAI('patient_name', 'Patient full name', 'string') }}،\n\nتم إلغاء موعدك في عيادة الشفاء بنجاح.\nالموعد الملغي: {{ $fromAI('cancelled_appointment', 'Cancelled appointment date and time written in readable Arabic', 'string') }}\n\nلو حابب تحجز موعد جديد تقدر تكلمنا على الشات أو تتصل بالعيادة على 0100 000 0000.\n\nعيادة الشفاء",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [
+        -2640,
+        128
+      ],
+      "id": "d20592d5-fee9-475c-95e9-7ac9027fc8ca",
+      "name": "Send cancellation email",
+      "webhookId": "e7ef6a9d-bb6a-48a6-aafc-fe673df8e246",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Send a reschedule confirmation email to the patient after the new appointment was created and the old one was cancelled. Use only for rescheduling.",
+        "sendTo": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To', `Patient email address`, 'string') }}",
+        "subject": "=تأكيد تعديل الموعد - عيادة الشفاء",
+        "message": "=أهلاً {{ $fromAI('patient_name', 'Patient full name', 'string') }}،\n\nتم تعديل موعدك في عيادة الشفاء بنجاح.\n\nالموعد القديم: {{ $fromAI('old_appointment', 'Old appointment date and time in readable Arabic', 'string') }}\nالموعد الجديد: {{ $fromAI('new_appointment', 'New appointment date and time in readable Arabic', 'string') }}\n\nالعنوان: 15 شارع الجلاء، ميت غمر، الدقهلية (بجوار الصيدلية المركزية).\nمن فضلك احضر قبل الموعد بـ 10 دقائق.\n\nعيادة الشفاء",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [
+        -2480,
+        192
+      ],
+      "id": "df36e4a2-62a0-4b33-a9c6-baa1befc727e",
+      "name": "Send reschedule email",
+      "webhookId": "e7ef6a9d-bb6a-48a6-aafc-fe673df8e246",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Add the patient to the waitlist. Use ONLY after the requested slot was found taken, the patient agreed to join the waitlist, and you have their full name, phone, email, and the wanted slot. Never use this tool to book an appointment.",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic booking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 71289543,
+          "mode": "list",
+          "cachedResultName": "Waitlist",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=71289543"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Name', `Patient full name`, 'string') }}",
+            "  Phone": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('__Phone', `Patient phone number`, 'string') }}",
+            "  Email ": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('__Email_', `Patient email address`, 'string') }}",
+            "Wanted start": "={{ $fromAI('Wanted_start', 'Wanted slot in ISO format YYYY-MM-DDTHH:mm, Cairo time', 'string') }}",
+            "   Status": "waiting"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Phone",
+              "displayName": "  Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Email ",
+              "displayName": "  Email ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Wanted start",
+              "displayName": "Wanted start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "   Status",
+              "displayName": "   Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        -2368,
+        128
+      ],
+      "id": "ab90c0cf-1b32-482d-87f2-1b26459777e2",
+      "name": "Join waitlist",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "f17f9ad3-68f9-4285-96c3-e631bf3df420",
+      "name": "Every 30 min (reminders)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3712,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "63161976-2ddc-4d21-8dca-3a9f10bb1da4",
+      "name": "Every 30 min (follow-up)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3680,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "options": {}
+      },
+      "id": "39d83a42-dd7e-481e-ac9f-19c2d1351081",
+      "name": "Get bookings (reminders)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3488,
+        496
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "options": {}
+      },
+      "id": "dd69414a-2bfb-457e-b459-3731fba88cd1",
+      "name": "Get bookings (follow-up)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3472,
+        672
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "Follow-up (every 30 min)",
+        "height": 96,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3952,
+        672
+      ],
+      "id": "39f35f76-0660-46f0-8915-7f796db0e194",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $fromAI('patient_email', 'Patient email address', 'string') }}",
+        "subject": "تم تسجيلك في قائمة الانتظار - عيادة الشفاء",
+        "emailType": "text",
+        "message": "=مرحباً {{ $fromAI('patient_name', 'Patient full name', 'string') }}،\n\nتم تسجيلك في قائمة الانتظار للموعد التالي:\nالتاريخ: {{ $fromAI('wanted_date', 'Wanted date as YYYY-MM-DD', 'string') }}\nالوقت: {{ $fromAI('wanted_time', 'Wanted time as HH:mm', 'string') }}\n\nهذا ليس تأكيداً للحجز. سنراسلك فور توفر الموعد.\n\nمع تحياتنا،\nعيادة الشفاء",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send waitlist email",
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.1,
+      "position": [
+        -2208,
+        64
+      ],
+      "id": "27141e5b-1f42-4292-8754-428823a77882",
+      "webhookId": "9fc69f18-7f9d-40c9-b969-2e68e4b0c1a5",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Save a confirmed booking in the clinic sheet. Use only after the calendar event was created successfully.",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic bookings",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Name', `Patient full name`, 'string') }}",
+            "Phone ": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Phone_', `Patient phone number`, 'string') }}",
+            "Email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Email', `Patient email address`, 'string') }}",
+            "Appointment start": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Appointment_start', `Appointment start time in ISO 8601 format, Africa/Cairo timezone`, 'string') }}",
+            "Status": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Status', `Always the word booked`, 'string') }}",
+            "Event ID": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Event_ID', `The id returned by the Create event tool`, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone ",
+              "displayName": "Phone ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Appointment start",
+              "displayName": "Appointment start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Event ID",
+              "displayName": "Event ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        -1728,
+        -432
+      ],
+      "id": "92e3b4ff-5030-45e2-89c4-8afc9169a0c3",
+      "name": "Save booking",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Emergency?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create an event in Google Calendar": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get availability in a calendar in Google Calendar": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many events in Google Calendar": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update an event in Google Calendar": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete an event in Google Calendar": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message in Gmail": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find due reminders": {
+      "main": [
+        [
+          {
+            "node": "Send reminder email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder email": {
+      "main": [
+        [
+          {
+            "node": "Prepare sheet update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare sheet update": {
+      "main": [
+        [
+          {
+            "node": "Mark reminder as sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark reminder as sent": {
+      "main": [
+        []
+      ]
+    },
+    "Find no-reply followups": {
+      "main": [
+        [
+          {
+            "node": "Send follow-up email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send follow-up email": {
+      "main": [
+        [
+          {
+            "node": "Mark followup as sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark booking cancelled": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emergency?": {
+      "main": [
+        [
+          {
+            "node": "Alert clinic staff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert clinic staff": {
+      "main": [
+        [
+          {
+            "node": "Emergency reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every hour (feedback)": {
+      "main": [
+        [
+          {
+            "node": "Get bookings (feedback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get bookings (feedback)": {
+      "main": [
+        [
+          {
+            "node": "Find completed visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find completed visits": {
+      "main": [
+        [
+          {
+            "node": "Send feedback email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send feedback email": {
+      "main": [
+        [
+          {
+            "node": "Mark feedback as sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every week (summary)": {
+      "main": [
+        [
+          {
+            "node": "Get bookings (summary)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get bookings (summary)": {
+      "main": [
+        [
+          {
+            "node": "Build weekly summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build weekly summary": {
+      "main": [
+        [
+          {
+            "node": "Send weekly summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validate_slot": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send cancellation email": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reschedule email": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Join waitlist": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 min (reminders)": {
+      "main": [
+        [
+          {
+            "node": "Get bookings (reminders)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 min (follow-up)": {
+      "main": [
+        [
+          {
+            "node": "Get bookings (follow-up)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get bookings (reminders)": {
+      "main": [
+        [
+          {
+            "node": "Find due reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get bookings (follow-up)": {
+      "main": [
+        [
+          {
+            "node": "Find no-reply followups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send waitlist email": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save booking": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Africa/Cairo",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "errorWorkflow": "9Au68B4fvUHjhKFb"
+  },
+  "versionId": "e5f7a147-c490-4dab-b121-f898ad1966b5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "edf30e8d71a158ee877c6648121c51641111fd594319131cf6744162fe094b53"
+  },
+  "nodeGroups": [],
+  "id": "H6BInaZx52aoHHER",
+  "tags": []
+}

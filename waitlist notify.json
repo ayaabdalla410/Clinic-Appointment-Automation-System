@@ -1,0 +1,314 @@
+{
+  "name": "waitlist notify",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -144,
+        16
+      ],
+      "id": "e1179df8-ce7f-4dc7-ba9d-a845a057cec2"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic booking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 71289543,
+          "mode": "list",
+          "cachedResultName": "Waitlist",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=71289543"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "   Status",
+              "lookupValue": "waiting"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Get waitlist",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        80,
+        16
+      ],
+      "id": "32196e23-031f-425e-8c4b-01e8d7e1a058",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "2bf8ccb45d0e91aaf506ec63546f8bca280d991fe44c5d37bf3f616d438053b9@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": " Clinic - Dr. Aya"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.toISO() }}",
+        "timeMax": "={{ $now.plus({ days: 60 }).toISO() }}",
+        "options": {}
+      },
+      "name": "Get calendar events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        304,
+        16
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "5b0305e3-1a28-4814-9411-bdab01b6bbd1",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NOBgj9gyacB7Gipx",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz='Africa/Cairo';\nconst fmt=new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});\nconst toLocalMs=(d)=>{const p=Object.fromEntries(fmt.formatToParts(new Date(d)).map(x=>[x.type,x.value]));return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute);};\nconst nowMs=toLocalMs(new Date());\nconst DURATION=30*60000;\nconst busy=$input.all().map(i=>i.json).filter(e=>e.start&&e.start.dateTime&&e.status!=='cancelled').map(e=>[toLocalMs(e.start.dateTime),toLocalMs(e.end.dateTime)]);\nconst taken=new Set();\nconst out=[];\nfor(const r of $('Get waitlist').all()){\n  const j=r.json;\n  const status=String(j.Status||'waiting').toLowerCase();\n  if(status!=='waiting')continue;\n  const raw=String(j['Wanted start']||'').trim();\n  if(raw.length<16)continue;\n  const s=Date.UTC(+raw.substring(0,4),+raw.substring(5,7)-1,+raw.substring(8,10),+raw.substring(11,13),+raw.substring(14,16));\n  if(isNaN(s)||s<=nowMs||taken.has(s))continue;\n  const e=s+DURATION;\n  if(busy.some(b=>b[0]<e&&b[1]>s))continue;\n  taken.add(s);\n  out.push({json:{...j,slot:raw.substring(0,16)}});\n}\nreturn out;"
+      },
+      "name": "Find free slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        16
+      ],
+      "id": "dfd5fede-251c-40b4-a55a-c3bb69dff532"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json['  Email '] }}",
+        "subject": "الموعد الذي انتظرته أصبح متاحاً",
+        "message": "=مرحباً {{ $json.Name }}،\n\nبشرى سارة! الموعد الذي كنت في قائمة الانتظار له يوم {{ $json.slot.substring(0,10) }} الساعة {{ $json.slot.substring(11,16) }} أصبح متاحاً الآن.\n\nلحجزه، تواصل معنا الآن عبر الشات، لأن الموعد يُحجز لأول من يؤكد.\n\nمع تحياتنا",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send slot available email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        736,
+        16
+      ],
+      "id": "27f7668a-28ff-4718-8b52-d13fac7b3b0f",
+      "webhookId": "2893cc88-d2b4-4f71-92b6-670d28e14446",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4",
+          "mode": "list",
+          "cachedResultName": "clinic booking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 71289543,
+          "mode": "list",
+          "cachedResultName": "Waitlist",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1dDwaPYeGtLqQJFc0AFf0b3jfumvEU8kgtXHrcc_kIH4/edit#gid=71289543"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Find free slots').item.json.row_number }}",
+            "   Status": "notified"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Phone",
+              "displayName": "  Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Email ",
+              "displayName": "  Email ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Wanted start",
+              "displayName": "Wanted start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "   Status",
+              "displayName": "   Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Mark notified",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        960,
+        16
+      ],
+      "id": "10d08f70-006b-401c-bd2e-06db0e15d817",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Hje8OGjCF2y0TVyX",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Get waitlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get waitlist": {
+      "main": [
+        [
+          {
+            "node": "Get calendar events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get calendar events": {
+      "main": [
+        [
+          {
+            "node": "Find free slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find free slots": {
+      "main": [
+        [
+          {
+            "node": "Send slot available email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send slot available email": {
+      "main": [
+        [
+          {
+            "node": "Mark notified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "9Au68B4fvUHjhKFb",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "29b3d036-b732-4321-9a32-107c5294a353",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "edf30e8d71a158ee877c6648121c51641111fd594319131cf6744162fe094b53"
+  },
+  "nodeGroups": [],
+  "id": "E16pq7vbV36UYljs",
+  "tags": []
+}

@@ -1,0 +1,68 @@
+{
+  "name": "clinic error alert",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -64
+      ],
+      "name": "Error Trigger",
+      "id": "29350f55-abff-44ee-894d-285951319b0f"
+    },
+    {
+      "parameters": {
+        "sendTo": "ayaabdalla410@gmail.com",
+        "subject": "={{ '⚠️ فشل في الـ workflow: ' + $json.workflow.name }}",
+        "emailType": "text",
+        "message": "={{ 'الـ workflow: ' + $json.workflow.name + '\\nالنود اللي فشل: ' + $json.execution.lastNodeExecuted + '\\nالخطأ: ' + $json.execution.error.message + '\\nرابط التنفيذ: ' + $json.execution.url }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -240,
+        -64
+      ],
+      "name": "Email me the error",
+      "id": "cbd1b261-93c3-4514-b77b-e861a8badcb8",
+      "webhookId": "ae7ffaef-b09f-4655-8d22-361704f35959",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YvPBnS6R5PYGAqot",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Email me the error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "3a055648-32e0-4614-ac74-914cf65ecaf1",
+  "meta": {
+    "instanceId": "edf30e8d71a158ee877c6648121c51641111fd594319131cf6744162fe094b53"
+  },
+  "nodeGroups": [],
+  "id": "9Au68B4fvUHjhKFb",
+  "tags": []
+}
